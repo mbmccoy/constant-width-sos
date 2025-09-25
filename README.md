@@ -38,7 +38,43 @@ $$
 
 ## Current Approach: Discretized Optimization
 
-We expand $h$ in **spherical harmonics** up to degree $d$:
+The Julia **prototype** in [constant_width_3d.jl](constant_width_3d.jl) does the following:
+
+* Represents the support function as a polynomial on the sphere
+
+  $$
+    h(u)=\tfrac12 + g(u),\qquad 
+    g(u)=\sum_{\text{odd } \ell\in\{3,5,\dots,d\}}\ \sum_{i+j+k=\ell} c_{ijk}\,x^i y^j z^k\Big|_{x,y,z=u}
+  $$
+
+  (we exclude degree 1 to kill translations; constant width follows because $g$ is odd).
+* Enforces **convexity** at a nearly uniform set of sphere points using the correct tangential operator
+
+  $$
+  \mathcal A(u)=\nabla^2_{S}h(u)+h(u)\, I
+  \;\;\equiv\;\;
+  M(u)=P(u)\,\nabla^2 F(u)\,P(u)+\big(F(u)-u\!\cdot\!\nabla F(u)\big)\,P(u),
+  $$
+
+  where $F$ is the ambient polynomial, $P(u)=I-uu^\top$, and $M$ is a $3\times3$ matrix with the tangent-plane eigenvalues of $\mathcal A$.
+  We impose at each node $u_k$:
+
+  * **trace** $ \operatorname{tr}M(u_k)\ge \varepsilon$,
+  * **determinant** $ \tfrac12\!\big((\operatorname{tr}M)^2-\operatorname{tr}(M^2)\big)(u_k)\ge \varepsilon$.
+* Adds a simple **SO(3) gauge** on degree-3: set two degree-3 coefficients to zero and require another to be nonnegative (picks a canonical orientation, without imposing any extra symmetry).
+* Minimizes the **volume** functional
+
+  $$
+  V=\frac{\pi}{6}+\frac12\!\int_{S^2}\! g^2\,d\sigma\;-\;\frac14\!\int_{S^2}\!\|\nabla_S g\|^2\,d\sigma,
+  $$
+
+  computed **exactly** via closed-form sphere-moment formulas (no quadrature).
+
+This is a **nonlinear program** (concave quadratic objective; nonlinear poly constraints from the determinant). It’s a solid exploration tool; later we can swap the discrete convexity checks for a full SOS certificate if you want a proof-style relaxation.
+
+### Future work: Spherical harmonic expansion
+
+Another approach to the problem, which may be useful, is to expand $h$ in **spherical harmonics** up to degree $d$:
 $$
 h(u) = \tfrac{1}{2} + \sum_{i=1}^N c_i Y_i(u),
 $$

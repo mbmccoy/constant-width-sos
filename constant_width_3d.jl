@@ -1058,16 +1058,15 @@ end
 # ---- Run small case ----
 
 params = Dict(
-    :d => 5,    # polynomial degree (odd, ≥3)
-    :ngrid => 200,   # grid size per dimension (200→40,000 pts)
-    :eps => 1e-6,      # solver accuracy
+    :d => 13,    # polynomial degree (odd, ≥3)
+    :ngrid => 1_000,   # grid size per dimension (200→40,000 pts)
+    :eps => 1e-6,      # strictness of convexity constraints 
 )
 #result = solve_min_volume(**params)
 result = solve_min_volume(params[:d]; ngrid=params[:ngrid], eps=params[:eps])
 savepath = save_run(result; d=params[:d], ngrid=params[:ngrid], eps=params[:eps])
-
-# (optionally) export OBJ right away
-obj_path = export_obj_alongside(savepath; nu=300, nv=150)
+# export OBJ right away
+obj_path = export_obj_alongside(savepath; nu=600, nv=350)
 println("Open in MeshLab/Blender: $obj_path")
 
 # ok_tr  = sos_certify_trace_on_ball(result; eps_tr=2e-5)          # small & fast
