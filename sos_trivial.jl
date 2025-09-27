@@ -29,7 +29,7 @@ function spherical_operator_M(h)
     return P * H * P + (h - udot∇h) * P
 end
 
-# ----- NEW: basis for h = [1, odd monomials ≤ deg_h] -----
+# Basis for h = [1, odd monomials ≤ deg_h]
 function support_basis(deg_h::Int)
     @polyvar u1 u2 u3
     allH = monomials([u1, u2, u3], 0:deg_h)
@@ -38,58 +38,58 @@ function support_basis(deg_h::Int)
     vcat(allH[idx_const], allH[odd_idx]...)
 end
 
-# ----- MINIMAL CHANGE: projection from c_target onto SOS-feasible slice -----
-function project_coeffs_onto_SOS(c_target::Vector{Float64}; deg_h::Int=3, d_sos::Int=3, silent::Bool=false, max_iters::Int=300000)
+function project_coeffs_onto_SOS(c_target::Vector{Float64};
+    deg_h::Int=5,           # degree for h(u)
+    d_sos::Int=3,           # degree for z in σ0 = z'Q0 z
+    deg_λ::Int=2,           # degree for free multipliers λ1,λ2,λ3
+    silent::Bool=false,
+    max_iters::Int=300000)
+
     @polyvar u1 u2 u3 v1 v2 v3
     u = [u1, u2, u3]
     v = [v1, v2, v3]
 
-    # Manifold polynomials
-    g1 = 1 - (u1^2 + u2^2 + u3^2)    # 1 - u·u
-    g2 = u1 * v1 + u2 * v2 + u3 * v3       # u·v
-    g3 = 1 - (v1^2 + v2^2 + v3^2)    # 1 - v·v
+    # Manifold equalities
+    g1 = 1 - (u1^2 + u2^2 + u3^2)   # 1 - u·u  = 0
+    g2 = u1 * v1 + u2 * v2 + u3 * v3      # u·v      = 0
+    g3 = 1 - (v1^2 + v2^2 + v3^2)   # 1 - v·v  = 0
 
-    # Build basis and check target length
-    Bh = support_basis(deg_h)         # [1, odd monomials...]
+    # Basis and target
+    Bh = support_basis(deg_h)
     N = length(Bh)
-    @assert length(c_target) == N "c_target must be length $N for [1, odd monomials ≤ $deg_h]."
+    @assert length(c_target) == N "c_target must be length $N (basis [1, odd monomials ≤ $deg_h])."
+    c_target = copy(c_target)
+    c_target[1] = 0.5  # width=1 consistency
 
     # Model
     model = Model(scs_with_bridges)
-    if silent == true
+    if silent
         set_silent(model)
     end
     set_optimizer_attribute(model, "max_iters", max_iters)
 
-    # Decision: coefficients of h in this basis; pin constant to 1/2 (width=1)
+    # Decision: coefficients of h in this basis; pin constant
     @variable(model, c[1:N])
     @constraint(model, c[1] == 0.5)
 
-    # Optional: align target constant to 1/2 so objective compares apples-to-apples
-    c_target = copy(c_target)
-    c_target[1] = 0.5
-
-    # h(u) = sum_i c[i] * Bh[i](u)
+    # h(u) = sum c_i Bh_i(u)
     h = zero(u1)
     for i in 1:N
         h += c[i] * Bh[i]
     end
 
-    # p(u,v) = v' M(u) v, affine in c
+    # Build p(u,v) = v' M(u) v (affine in c)
     M = spherical_operator_M(h)
     p = zero(u1)
     for i in 1:3, j in 1:3
         p += v[i] * M[i, j] * v[j]
     end
 
-    # SOS multipliers: σ_i = z' Q_i z
+    # ---- SOS + FREE multipliers (MINIMAL CHANGE) ----
+    # σ0 = z' Q0 z (SOS), λi free polynomials of degree ≤ deg_λ
     z = monomials([u1, u2, u3, v1, v2, v3], 0:d_sos)
     nz = length(z)
     @variable(model, Q0[1:nz, 1:nz], PSD)
-    @variable(model, Q1[1:nz, 1:nz], PSD)
-    @variable(model, Q2[1:nz, 1:nz], PSD)
-    @variable(model, Q3[1:nz, 1:nz], PSD)
-
     function gram_poly(Q, z)
         s = zero(z[1])
         @inbounds for i in 1:length(z), j in i:length(z)
@@ -97,42 +97,50 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64}; deg_h::Int=3, d_sos:
         end
         return s
     end
-
     σ0 = gram_poly(Q0, z)
-    σ1 = gram_poly(Q1, z)
-    σ2 = gram_poly(Q2, z)
-    σ3 = gram_poly(Q3, z)
-    rhs = σ0 + σ1 * g1 + σ2 * g2 + σ3 * g3
 
-    # Degree bookkeeping: for general deg_h, p is roughly ≤ deg_h+2 in (u,v)
-    # RHS ≤ 2*d_sos + 2. Use a safe cap:
-    degB = max(deg_h + 2, 2 * d_sos + 2)
+    # Free multipliers λ1, λ2, λ3
+    W = monomials([u1, u2, u3, v1, v2, v3], 0:deg_λ)
+    nW = length(W)
+    @variable(model, α1[1:nW])
+    λ1 = sum(α1[k] * W[k] for k in 1:nW)
+    @variable(model, α2[1:nW])
+    λ2 = sum(α2[k] * W[k] for k in 1:nW)
+    @variable(model, α3[1:nW])
+    λ3 = sum(α3[k] * W[k] for k in 1:nW)
+
+    # Certificate: p == σ0 + λ1*g1 + λ2*g2 + λ3*g3
+    rhs = σ0 + λ1 * g1 + λ2 * g2 + λ3 * g3
+
+    # Coefficient matching on a tight basis
+    # deg(p) for deg_h=5 is ≤ 6; RHS deg ≤ max(2*d_sos, deg_λ+2). Use safe cap:
+    degB = max(deg_h + 1, 2 * d_sos, deg_λ + 2)
     B = monomials([u1, u2, u3, v1, v2, v3], 0:degB)
 
-    # Coefficient matching (linear equalities): p == rhs
     p_coeffs = coefficients(p, B)   # affine in c
-    rhs_coeffs = coefficients(rhs, B)   # affine in Q*
+    rhs_coeffs = coefficients(rhs, B)   # affine in Q0, α*
     @constraint(model, p_coeffs .== rhs_coeffs)
 
     # Projection objective (convex)
     @objective(model, Min, sum((c .- c_target) .^ 2))
-
     optimize!(model)
+
     return model, Bh, value.(c)
 end
 
 # ----- Example usage -----
-# Build a target vector in [1, odd monomials ≤ deg_h] basis
 deg_h = 5
 Bh = support_basis(deg_h)
 N = length(Bh)
 c_target = zeros(N);
 c_target[1] = 0.5;
 if N > 1
-    c_target[2:end] .= 10.0 .* randn(N - 1)   # small odd perturbation
+    c_target[2:end] .= 10.0 .* randn(N - 1)   # BIG odd perturbation
 end
 
-model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, d_sos=3, silent=false)
+model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, d_sos=3, deg_λ=2, silent=false)
+
 println("status: ", termination_status(model))
+println("objective_value (LS) = ", objective_value(model))   # should be >= 0 (up to 1e-8)
 println("‖c_proj - c_target‖₂ = ", norm(c_proj - c_target))
-println("c_proj = ", c_proj)
+println("c_proj[1:10] = ", c_proj[1:min(10, length(c_proj))])
