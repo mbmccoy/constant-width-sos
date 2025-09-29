@@ -1,4 +1,4 @@
-# sos_projection.jl
+# sos_projection_fixed.jl
 using JuMP
 using DynamicPolynomials
 using MultivariatePolynomials
@@ -13,49 +13,48 @@ function scs_with_bridges()
     return MOI.Bridges.full_bridge_optimizer(opt, Float64)
 end
 
-# ---------- Utilities ----------
+# ---------- Polynomial identity matrix ----------
+# Build a 3x3 "identity" with entries as the same polynomial type as `x`
 polyI(n, x) = [i == j ? one(x) : zero(x) for i in 1:n, j in 1:n]
 
-# Correct spherical operator: M = P ∇^2 h P + (h - u⋅∇h) P
-function spherical_operator_M(h)
-    @polyvar u1 u2 u3
-    u = [u1, u2, u3]
-    grad_h = [differentiate(h, s) for s in (u1, u2, u3)]
-    H = [differentiate(differentiate(h, si), sj)
-         for si in (u1, u2, u3), sj in (u1, u2, u3)]
+# ---------- Spherical operator M(u) ----------
+# M(u) = P ∇^2 h P + (h - u⋅∇h) P
+function spherical_operator_M(h, u::Vector)
+    u1, u2, u3 = u
+    grad_h = [differentiate(h, s) for s in u]
+    H = [differentiate(differentiate(h, si), sj) for si in u, sj in u]
     P = (
         let I3 = polyI(3, u1)
             I3 - u * u'
         end
     )
-    udotg = u1 * grad_h[1] + u2 * grad_h[2] + u3 * grad_h[3]
+    udotg = sum(u[i] * grad_h[i] for i in 1:3)
     return P * H * P + (h - udotg) * P
 end
 
-# Basis for h = [1, odd monomials ≤ deg_h]
-function support_basis(deg_h::Int)
-    @polyvar u1 u2 u3
-    allH = monomials([u1, u2, u3], 0:deg_h)
+# ---------- Basis for h = [1, odd monomials ≤ deg_h] ----------
+function support_basis(deg_h::Int, u::Vector)
+    allH = monomials(u, 0:deg_h)
     idx_const = findfirst(m -> degree(m) == 0, allH)
     odd_idx = findall(m -> isodd(degree(m)), allH)
     vcat(allH[idx_const], allH[odd_idx]...)
 end
 
-# Build monomial vector z(u,v) whose entries are polynomials in u times a single v_j (linear in v)
-# mu degree controls how rich coefficients a_rj(u) can be; σ0 = (A(u) v)'(A(u) v) is v-quadratic
-function z_linear_in_v(mu_deg::Int)
-    @polyvar u1 u2 u3 v1 v2 v3
-    mu = monomials([u1, u2, u3], 0:mu_deg)      # u-only monomials up to mu_deg
-    z = Vector{eltype(mu[1] * v1)}()
+# ---------- z(u,v): linear in v, polynomial in u up to mu_deg ----------
+# σ0(u,v) = z(u,v)' Q z(u,v) is then quadratic in v with u-polynomial entries
+function z_linear_in_v(mu_deg::Int, u::Vector, v::Vector)
+    mu = monomials(u, 0:mu_deg)      # u-only monomials up to mu_deg
+    z = Vector{typeof(mu[1] * v[1])}()
     for m in mu
-        push!(z, m * v1)
-        push!(z, m * v2)
-        push!(z, m * v3)
+        for w in v
+            push!(z, m * w)            # each entry is m(u)*v_j
+        end
     end
     return z
 end
 
-# Correct Gram expansion: z'Qz = sum_i Qii z_i^2 + sum_{i<j} 2 Qij z_i z_j
+# ---------- Correct Gram expansion ----------
+# z'Qz = sum_i Qii z_i^2 + sum_{i<j} 2 Qij z_i z_j
 function gram_poly(Q, z)
     s = zero(z[1])
     n = length(z)
@@ -75,18 +74,18 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     silent::Bool=false,
     max_iters::Int=300000)
 
-    # Indeterminates
+    # Indeterminates (declare ONCE)
     @polyvar u1 u2 u3 v1 v2 v3
     u = [u1, u2, u3]
     v = [v1, v2, v3]
 
-    # Manifold equalities (tangent bundle at unit sphere)
+    # Manifold equalities
     g1 = 1 - (u1^2 + u2^2 + u3^2)  # 1 - u·u
     g2 = u1 * v1 + u2 * v2 + u3 * v3     # u·v
     g3 = 1 - (v1^2 + v2^2 + v3^2)  # 1 - v·v
 
     # Basis and target in [1, odd monomials ≤ deg_h]
-    Bh = support_basis(deg_h)
+    Bh = support_basis(deg_h, u)
     N = length(Bh)
     @assert length(c_target) == N "c_target must be length $N (basis [1, odd monomials ≤ $deg_h])."
 
@@ -108,19 +107,21 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     end
 
     # p(u,v) = v' M(u) v  (affine in c)
-    M = spherical_operator_M(h)
+    M = spherical_operator_M(h, u)
     p = zero(u1)
     for i in 1:3, j in 1:3
         p += v[i] * M[i, j] * v[j]
     end
+    Dp = deg_h + 4  # deg p upper bound
 
-    # ----- SOS part restricted to be quadratic in v -----
-    # Choose u-degree for the linear-in-v forms: mu_deg = floor((deg_h + 2)/2)
-    mu_deg = Int(floor((deg_h + 2) / 2))
-    z = z_linear_in_v(mu_deg)            # entries are m(u)*v_j
+    # ----- SOS restricted to be quadratic in v -----
+    # Need 2(mu+1) >= Dp  =>  mu >= ceil((deg_h+2)/2)
+    mu_deg = Int(ceil((deg_h + 2) / 2))
+    z = z_linear_in_v(mu_deg, u, v)
     nz = length(z)
     @variable(model, Q0[1:nz, 1:nz], PSD)
-    sigma0 = gram_poly(Q0, z)            # σ0(u,v) = z' Q0 z
+    sigma0 = gram_poly(Q0, z)
+    Dsigma = 2 * (mu_deg + 1)
 
     # ----- Free multipliers on equalities (low degree) -----
     W = monomials([u1, u2, u3, v1, v2, v3], 0:deg_lambda)
@@ -135,8 +136,9 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     # Certificate identity (global polynomial identity)
     rhs = sigma0 + lambda1 * g1 + lambda2 * g2 + lambda3 * g3
 
-    # ----- Coefficient matching up to exact degree D = deg_h + 4 -----
-    D = deg_h + 4
+    # ----- Coefficient matching degree (must dominate all parts) -----
+    D = max(Dp, Dsigma, deg_lambda + 2)
+    # println("deg_h=$deg_h, mu_deg=$mu_deg, Dp=$Dp, Dsigma=$Dsigma, D(match)=$D")
     B = monomials([u1, u2, u3, v1, v2, v3], 0:D)
 
     p_coeffs = coefficients(p, B)   # affine in c
@@ -146,29 +148,28 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     # Projection objective
     @objective(model, Min, sum((c .- c_target) .^ 2))
     optimize!(model)
-
     return model, Bh, value.(c)
 end
 
-# ---------- Example run ----------
+
+# ---------- Example: sphere sanity check ----------
 if abspath(PROGRAM_FILE) == @__FILE__
+    #debug_certify_sphere_sigma_only()
+    # Sphere: deg_h can be anything; use 0 for a minimal test
     deg_h = 5
-    Bh = support_basis(deg_h)
+    @polyvar u1 u2 u3 v1 v2 v3
+    u = [u1, u2, u3]
+    Bh = support_basis(deg_h, u)
     N = length(Bh)
     c_target = zeros(N)
-    c_target[1] = 0.5
+    c_target[1] = 0.5  # sphere coefficients
     if N > 1
-        c_target[2:end] .= 10.0 .* randn(N - 1)   # large odd perturbation
+        c_target[2:end] .= 1.0 .* randn(N - 1)   # BIG odd perturbation
     end
-
-    model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, deg_lambda=1, silent=false)
+    model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, deg_lambda=deg_h + 2, silent=false)
 
     println("status: ", termination_status(model))
     println("objective_value (LS) = ", objective_value(model))
     println("||c_proj - c_target||₂ = ", norm(c_proj - c_target))
-    println("c_proj[1:10] = ", c_proj[1:min(10, length(c_proj))])
-
-    # Optional sanity checks:
-    # Q0val = value.(JuMP.all_variables(model)[1])  # or grab value.(Q0) directly if in scope
-    # eval residual on random manifold samples, etc.
+    println("c_proj = ", c_proj)
 end

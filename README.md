@@ -112,29 +112,168 @@ This strongly validates the implementation as a heuristic solver.
 
 To move from **heuristic evidence** toward a **computational proof**, we want to certify convexity conditions *globally*, not just on a grid.
 
-- Idea: treat $\nabla^2 h(u) + h(u)I$ as a polynomial matrix in $(u_1,u_2,u_3)$, restricted to the unit sphere.
-- Require:
-  - $\mathrm{tr}(M(u)) \ge \varepsilon > 0$ on $\{u:\|u\|=1\}$,
-  - $\det_t(M(u)) \ge \varepsilon > 0$ (determinant restricted to tangent space).
+- Idea: treat  the spherical Hessian $\nabla^2 h(u) + h(u)I$ as a polynomial matrix in $(u_1,u_2,u_3)$, restricted to the unit sphere. Verify that the Hessian is non-negative on the tangents to the sphere using SOS formulation.
 
-### SOS formulation
+---
 
-We seek certificates of the form:
+## Variables and “manifold”
+
+* Indeterminates: $u=(u_1,u_2,u_3)$, $v=(v_1,v_2,v_3)$ (commuting).
+* Tangent-bundle manifold (all **equalities**):
+  $$
+  g_1(u):=1-|u|^2=0,\qquad g_2(u,v):=u^\top v=0,\qquad g_3(v):=1-|v|^2=0.
+  $$
+  This encodes “$u\in\mathbb S^2$, $v\in T_u\mathbb S^2$ with $|v|=1$”.
+
+---
+
+## Support function parameterization (constant width)
+
+* Fix a support degree $d_h\in\mathbb N$.
+
+* Basis for $h$:
+  $$
+  \mathcal B_h={b_1(u),\dots,b_N(u)}=\big\{1\big\}\cup{\text{all odd-degree monomials in }u \text{ of degree }\le d_h}.
+  $$
+
+* Coefficients $c=(c_1,\dots,c_N)^\top$ and support function
+  $$
+  h(u)=\sum_{k=1}^N c_k,b_k(u),\qquad\text{with the linear constraint }c_1=\tfrac12\quad(\text{width }=1).
+  $$
+  (Even monomials are excluded by construction.)
+
+* Projection target $c_{\rm target}\in\mathbb R^N$ (same basis, with its first entry set to $1/2$).
+
+---
+
+## The spherical convexity operator and scalarization
+
+Let $P(u)=I-uu^\top$ (projector onto $T_u\mathbb S^2$). For any polynomial $f(u)$, let $\nabla f$ and $\nabla^2 f$ be the ambient gradient/Hessian.
+
+* Define the (rank-2) symmetric operator
+  $$
+  M(u)\ :=\ P(u)\,\nabla^2 h(u)\,P(u)\ +\ \big(h(u)-u^\top\nabla h(u)\big)\,P(u).
+  $$
+  It satisfies $M(u)u=0$ and equals $\nabla^2_S h + h,I_{T_u}$ on the sphere.
+
+* Precompute the **basis blocks** once, for each $b_k$:
+  $$
+  M_k(u)\ :=\ P\,\nabla^2 b_k\,P\ +\ \big(b_k - u^\top\nabla b_k\big)\,P,
+  \qquad M(u)=\sum_{k=1}^N c_k\,M_k(u).
+  $$
+
+* Scalarize on the tangent bundle:
+  $$
+  p(u,v)\ :=\ v^\top M(u)\,v\ =\ \sum_{k=1}^N c_k\,\phi_k(u,v),\qquad
+  \phi_k(u,v):=v^\top M_k(u)\,v.
+  $$
+
+_Note_: In the code, it is important to ensure that the polynomial $p(u,v)$ is _quadratic_ in $v$.
+
+### Degree bookkeeping
+
+If $\deg b_k=d$, then:
+
+* $\deg\big(P,\nabla^2 b_k,P\big)\le (d-2)+2+2=d\!+\!2$,
+* $\deg\big((b_k-u\!\cdot\!\nabla b_k)P\big)\le d+2$,
+* so $\deg M_k\le d+2$,
+* and $\deg \phi_k=\deg(v^\top M_k v)\le (d+2)+2=d+4$.
+  Hence
+  $$
+  \boxed{\deg p\ \le\ d_h+4.}
+  $$
+
+---
+
+## SOS certificate on a **pure equality** variety
+
+We use **one** SOS and **free** (unconstrained) multipliers on the equalities:
+
+* Pick monomial vectors
+  $$
+  z(u,v)\in\mathbb R^{n_z}\ \text{(all monomials in $(u,v)$ of degree }\le d_{\rm sos}),
+  $$
+  $$
+  w(u,v)\in\mathbb R^{n_w}\ \text{(all monomials in $(u,v)$ of degree }\le d_\lambda).
+  $$
+
+* Decision variables:
+  $$
+  Q\succeq 0\ \ (\text{Gram matrix}),\qquad \alpha_1,\alpha_2,\alpha_3\in\mathbb R^{n_w}.
+  $$
+  Define $\sigma_0(u,v)=z(u,v)^\top Q\,z(u,v)$ and $\lambda_i(u,v)=\alpha_i^\top w(u,v)$.
+
+* **Certificate identity** (global polynomial identity, not just on $\mathcal C$):
+  $$
+  \boxed{\quad p(u,v)\ =\ \sigma_0(u,v)\ +\ \lambda_1(u,v)\,g_1(u)\ +\ \lambda_2(u,v)\,g_2(u,v)\ +\ \lambda_3(u,v)\,g_3(v).\quad}
+  $$
+  Evaluated on the manifold $\mathcal C$ (where $g_i=0$), this enforces $p|_{\mathcal C}=\sigma_0|_{\mathcal C}\ge 0$.
+
+---
+
+## Coefficient matching (linear equalities)
+
+Choose a **coefficient basis** $\mathcal B={m_\ell(u,v)}*{\ell=1}^L$ of all monomials in $(u,v)$ of total degree up to
 $$
-q(u) - \varepsilon = s_0(u) + s_1(u)\,(1 - \|u\|^2),
+\boxed{\quad D\ \ge\ \max\big\{\,\deg p,\ 2d*{\rm sos},\ d_\lambda+\deg g_{\max},(=d_\lambda+2)\,\big\}. \quad}
 $$
-with $s_0,s_1$ SOS polynomials, and similarly for $\det_t$.  
-This reduces to an SDP feasibility problem.
+**This bound is crucial.** With $d_h=5$ and $d_{\rm sos}=3,d_\lambda=2$, you need $D\ge \max{9,6,4}=9$.
+Picking (D) too small (e.g. $D=d_h+1=6$) under-constrains the identity and can make the projection appear “trivial.”
 
-### Challenges
+Let $\mathrm{coef}_{\mathcal B}[\cdot]\in\mathbb R^L$ be the coefficient vector map. Then there exist fixed linear maps:
 
-- **SOS in Julia (SumOfSquares.jl)**:
-  - Domain constraints with equality $\|u\|^2=1$ push the problem into a Gröbner/multiplication-matrix backend that SCS does not support.
-  - Switching to ball constraints $(1-\|u\|^2)\ge0$ avoids this, but still leads to very large Gram matrices at moderate degrees.
-  - Memory usage quickly exceeds 10–20 GB for $d\ge7$.
-- **Practicality**:
-  - Certifying convexity for even modest $d$ is difficult with general-purpose SDP solvers.
-  - More structure (symmetry reduction, block-diagonalization, custom SOS) may be required.
+* $P\in\mathbb R^{L\times N}$ s.t.
+  $$
+  \mathrm{coef}_{\mathcal B}[p]=P,c
+  \quad\text{since }p=\sum c_k,\phi_k;
+  $$
+* a Gram map $\mathcal G:\mathbb S^{n_z}\to\mathbb R^L$ s.t.
+  $$
+  \mathrm{coef}_{\mathcal B}[\sigma_0]=\mathcal G(Q);
+  $$
+* and $L_1,L_2,L_3\in\mathbb R^{L\times n_w}$ s.t.
+  $$
+  \mathrm{coef}_{\mathcal B}[\lambda_i g_i]=L_i,\alpha_i.
+  $$
+
+The certificate becomes the **linear system**
+$$
+\boxed{\quad P,c\ =\ \mathcal G(Q)\ +\ L_1,\alpha_1\ +\ L_2,\alpha_2\ +\ L_3,\alpha_3. \quad}
+$$
+
+---
+
+## The convex projection program
+
+Minimize squared distance to the target $c_{\rm target}$ subject to the SOS identity:
+$$
+\begin{aligned}
+\min_{c,Q,\alpha_1,\alpha_2,\alpha_3}\quad & |c-c_{\rm target}|*2^2 \
+\text{s.t.}\quad
+& c_1=\tfrac12,\
+& P,c\ =\ \mathcal G(Q)\ +\ L_1,\alpha_1\ +\ L_2,\alpha_2\ +\ L_3,\alpha_3,\
+& Q\succeq 0\qquad(\text{all other vars free}).
+\end{aligned}
+$$
+Everything is **affine** except $Q\succeq 0$ (a convex cone), so this is an SDP.
+
+---
+
+## Optional but useful gauges
+
+* Degree-1 (linear) terms correspond to translations. If you want a unique representative, add
+  $\sum_{\deg(b_k)=1} c_k^2$ to the objective or set those $c_k=0$.
+
+---
+
+With the equations above, you should be able to check each line of your code:
+
+* `support_basis(deg_h)` ↔ $\mathcal B_h$ and the indexing of $c$.
+* `spherical_operator_M(h)` ↔ $M(u)$.
+* building `phi_k` implicitly via `p = v' M v` with `h = Σ c_k b_k`.
+* `z` and `w` ↔ monomial vectors of degrees $d_{\rm sos}$ and $d_\lambda$.
+* one PSD Gram $Q$ (for $\sigma_0$); $\lambda_i$ built as free polynomials.
+* **Coefficient matching** on a basis of degree $D$ per the bound above.
 
 ---
 
@@ -142,11 +281,7 @@ This reduces to an SDP feasibility problem.
 
 - ✅ Implemented discretized solver (Ipopt) producing near-Meissner bodies of almost minimal volume.
 - ✅ Export/visualization pipeline (.OBJ/.PLY).
-- 🚧 SOS certification attempted; basic formulations run into solver support issues and memory blowup.
-- 🔜 Explore alternatives:
-  - Symmetry reductions of spherical harmonics.
-  - Dual formulations for lower bounds on volume.
-  - Custom convexity certificates tailored to 3D support functions.
+- 🚧 SOS certification attempted; still not working.
 
 ---
 
