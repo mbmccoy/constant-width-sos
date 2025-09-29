@@ -1,4 +1,4 @@
-using JuMP, DynamicPolynomials, LinearAlgebra, SCS, MathOptInterface
+using JuMP, DynamicPolynomials, MultivariatePolynomials, LinearAlgebra, SCS, MathOptInterface
 const MOI = MathOptInterface
 
 # SCS with bridges (free)
@@ -75,7 +75,7 @@ function project_support_onto_SOS(c_target::Vector{Float64}; deg_h::Int=3, d_sos
 
     function gram_poly(Q, z)
         s = zero(z[1])
-        @inbounds for i in 1:length(z), j in i:length(z)
+        @inbounds for i in eachindex(z), j in i:lastindex(z)
             s += (i == j ? Q[i, j] : (Q[i, j] + Q[j, i]) / 2) * (z[i] * z[j])
         end
         return s

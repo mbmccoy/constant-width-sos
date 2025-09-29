@@ -1,5 +1,6 @@
 using JuMP
 using DynamicPolynomials
+using MultivariatePolynomials
 using LinearAlgebra
 using SCS
 using MathOptInterface
@@ -59,7 +60,10 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     N = length(Bh)
     @assert length(c_target) == N "c_target must be length $N (basis [1, odd monomials ≤ $deg_h])."
     c_target = copy(c_target)
-    c_target[1] = 0.5  # width=1 consistency
+
+    # Don't enforce this here; if we change the objective to something else, 
+    # setting c_target[1] = 0.5 may not lead to the correct output.
+    # c_target[1] = 0.5  # width=1 consistency
 
     # Model
     model = Model(scs_with_bridges)
@@ -84,6 +88,7 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     for i in 1:3, j in 1:3
         p += v[i] * M[i, j] * v[j]
     end
+    println("p: ", p)
 
     # ---- SOS + FREE multipliers (MINIMAL CHANGE) ----
     # σ0 = z' Q0 z (SOS), λi free polynomials of degree ≤ deg_λ
@@ -92,12 +97,14 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
     @variable(model, Q0[1:nz, 1:nz], PSD)
     function gram_poly(Q, z)
         s = zero(z[1])
-        @inbounds for i in 1:length(z), j in i:length(z)
+        for i in eachindex(z), j in i:lastindex(z)
             s += (i == j ? Q[i, j] : (Q[i, j] + Q[j, i]) / 2) * (z[i] * z[j])
         end
         return s
     end
     σ0 = gram_poly(Q0, z)
+
+    println("σ0: ", σ0)
 
     # Free multipliers λ1, λ2, λ3
     W = monomials([u1, u2, u3, v1, v2, v3], 0:deg_λ)
@@ -114,11 +121,14 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
 
     # Coefficient matching on a tight basis
     # deg(p) for deg_h=5 is ≤ 6; RHS deg ≤ max(2*d_sos, deg_λ+2). Use safe cap:
-    degB = max(deg_h + 1, 2 * d_sos, deg_λ + 2)
+    degB = max(deg_h + 4, 2 * d_sos, deg_λ + 2)
+    println("Using basis degree ≤ $degB for coefficient matching.")
     B = monomials([u1, u2, u3, v1, v2, v3], 0:degB)
 
     p_coeffs = coefficients(p, B)   # affine in c
+    println("p_coeffs: ", p_coeffs)
     rhs_coeffs = coefficients(rhs, B)   # affine in Q0, α*
+    println("rhs_coeffs: ", rhs_coeffs)
     @constraint(model, p_coeffs .== rhs_coeffs)
 
     # Projection objective (convex)
@@ -129,16 +139,18 @@ function project_coeffs_onto_SOS(c_target::Vector{Float64};
 end
 
 # ----- Example usage -----
-deg_h = 5
+deg_h = 3
 Bh = support_basis(deg_h)
+println("Basis size for deg_h=$deg_h: ", length(Bh))
+println("Basis: ", Bh)
 N = length(Bh)
 c_target = zeros(N);
-c_target[1] = 0.5;
+c_target[1] = -0.5;
 if N > 1
-    c_target[2:end] .= 10.0 .* randn(N - 1)   # BIG odd perturbation
+    c_target[2:end] .= 1000.0 .* randn(N - 1)   # BIG odd perturbation
 end
 
-model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, d_sos=3, deg_λ=2, silent=false)
+model, basis_used, c_proj = project_coeffs_onto_SOS(c_target; deg_h=deg_h, d_sos=3, deg_λ=1, silent=false)
 
 println("status: ", termination_status(model))
 println("objective_value (LS) = ", objective_value(model))   # should be >= 0 (up to 1e-8)
